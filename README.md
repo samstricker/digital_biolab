@@ -10,6 +10,7 @@ applying them in the lab.
 |---|---|
 | [`src/dbiolab/mammalian_cellculture_simulation`](src/dbiolab/mammalian_cellculture_simulation/ReadMe.md) | The simulator: cell growth and death, metabolism, product formation and quality, stirred-tank engineering (oxygen, CO2, mixing, shear), batch / fed-batch / perfusion, controllers, realistic noise and a library of reactor scales and cell types. |
 | [`hmi_dashboard`](hmi_dashboard/README.md) | An operator-style dashboard (control-room HMI) to replay simulated runs. |
+| [`projects/neural_ode_batch`](projects/neural_ode_batch/student/README.md) | A student project: hybrid neural ODE on 30 simulated batch runs (one reactor, one cell line). `generate_dataset.ipynb` makes the data and is the answer key; `student/` is what the student gets. |
 | `tests` | Unit and regression tests (`pytest`). |
 
 ## Setup

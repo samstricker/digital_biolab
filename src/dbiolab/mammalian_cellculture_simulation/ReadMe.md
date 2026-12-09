@@ -85,9 +85,9 @@ Below you can see a summary of the used differential equations to simulate a CHO
 ### Growth Rate
 The specific growth rate is calculated as:
 
-$$\mu = \mu_{max} \cdot \frac{c_{glc}}{k_{sat,glc} + c_{glc}} \cdot \frac{c_{gln}}{k_{sat,gln} + c_{gln}} \cdot \frac{k_{sat,lac}}{k_{sat,lac} + c_{lac}} \cdot \frac{k_{sat,ammonia}}{k_{sat,ammonia} + c_{ammonia}} \cdot f_{temp} \cdot f_{pH}$$
+$$\mu = \mu_{max} \cdot \frac{c_{glc}}{k_{sat,glc} + c_{glc}} \cdot \frac{c_{gln}}{k_{sat,gln} + c_{gln}} \cdot \frac{k_{sat,lac}}{k_{sat,lac} + c_{lac}} \cdot \frac{k_{sat,ammonia}}{k_{sat,ammonia} + c_{ammonia}} \cdot f_{temp} \cdot f_{pH} \cdot g_{inhibition}$$
 
-where $f_{temp}$ and $f_{pH}$ are temperature and pH penalty factors.
+where $f_{temp}$ and $f_{pH}$ are temperature and pH penalty factors and $g_{inhibition}$ is the reactor's residual growth factor (see *Residual Scale Effects*). The cells grow with the effective rate $\mu_{eff}$, which adds oxygen, CO2, mixing and by-product effects (see *Effective Growth Rate*).
 
 ### Environmental Effects
 
@@ -125,11 +125,13 @@ $$k_La = C \cdot \left(\frac{P}{V}\right)^{\alpha} \cdot v_s^{\beta}, \qquad C =
 
 and the dissolved oxygen balance is
 
-$$\frac{dc_{O_2}}{dt} = k_La \cdot \left(c^*_{O_2} - c_{O_2}\right) - q_{O_2} \cdot x_{viable} \cdot f_{met} \cdot f_{O_2}, \qquad f_{O_2} = \frac{c_{O_2}}{k_{sat,O_2} + c_{O_2}}$$
+$$\frac{dc_{O_2}}{dt} = k_La \cdot \left(c^*_{O_2} \cdot \frac{y_{O_2}}{0.21} - c_{O_2}\right) - OUR, \qquad OUR = q_{O_2} \cdot x_{viable} \cdot f_{met} \cdot f_{O_2}, \qquad f_{O_2} = \frac{c_{O_2}}{k_{sat,O_2} + c_{O_2}}$$
+
+with the oxygen fraction of the sparged gas $y_{O_2}$ (0.21 for air, see *Dissolved oxygen control*) and the metabolism factor $f_{met} = Q_{10}^{(T - T_{ref})/10}$ (see *Lactate Production*).
 
 $f_{O_2}$ also multiplies the growth rate and the production rate, and a lack of oxygen raises the lactate yield by the factor $1 + k_{lac,hyp} \cdot (1 - f_{O_2})$. Shear damage depends on the local maximum energy dissipation near the impeller, $\varepsilon_{max} = \phi \cdot P / (\rho V)$ (Nienow, 2006), and adds $(\varepsilon_{max} / \varepsilon_{crit})^2$ to the death-rate stress. Too little stirring starves a dense culture of oxygen; too much damages cells.
 
-**Dissolved oxygen control.** With a `do_setpoint` (fraction of air saturation) in the recipe, an ideal controller enriches the sparged gas with pure oxygen. It picks the gas oxygen fraction $y_{O_2} \in [0.21, 1]$ at which transfer matches the uptake with dissolved oxygen at the setpoint, $y_{O_2} = 0.21 \cdot (c_{sp} + OUR / k_La) / c^*_{O_2}$, and the saturation concentration becomes $c^*_{O_2} \cdot y_{O_2} / 0.21$. The fraction is reported as `o2_fraction`. Without a setpoint (`None`) the tank is sparged with air.
+**Dissolved oxygen control.** With a `do_setpoint` (fraction of air saturation) in the recipe, an ideal controller enriches the sparged gas with pure oxygen. It picks the gas oxygen fraction $y_{O_2} \in [0.21, 1]$ at which transfer matches the uptake with dissolved oxygen at the setpoint, $y_{O_2} = \mathrm{clip}\left(0.21 \cdot (DO_{sp} \cdot c^*_{O_2} + OUR / k_La) / c^*_{O_2},\ 0.21,\ 1\right)$ with the setpoint $DO_{sp}$ as a fraction of air saturation, and the saturation concentration becomes $c^*_{O_2} \cdot y_{O_2} / 0.21$. The fraction is reported as `o2_fraction`. Without a setpoint (`None`) the tank is sparged with air.
 
 **Dissolved CO2.** Cells produce CO2 with the respiratory quotient, $CER = RQ \cdot OUR$, and the gas strips it:
 
@@ -145,32 +147,37 @@ The liquid-side coefficient is $0.89 \, k_La$ (square root of the ratio of the C
 
 ### Residual Scale Effects
 
-The growth rate is finally multiplied by the reactor's `growth_inhibition` factor and the death rate by its `scale_factor`:
+The growth rate is multiplied by the reactor's `growth_inhibition` factor $g_{inhibition}$ (in $\mu$ above) and the death rate by its `scale_factor` $s_{scale}$ (see *Death Rate*). They capture residual, non-mechanistic differences between vessels. Oxygen limitation, CO2, mixing and shear are modelled explicitly (see above), so both factors are close to 1 (the scale library samples 0.95-1.0 and 1.0-1.2).
 
-$$\mu_{inhibited} = \mu \cdot g_{inhibition}$$
+### Effective Growth Rate
+The rate at which the cells actually grow combines $\mu$ with the dissolved gases, mixing and the inhibitory biomaterial $\varnothing_b$ (see *Continuous Operation*):
 
-They capture residual, non-mechanistic differences between vessels. Oxygen limitation, CO2, mixing and shear are modelled explicitly (see above), so both factors are close to 1 (the scale library samples 0.95-1.0 and 1.0-1.2).
+$$\mu_{eff} = \mu \cdot f_{O_2} \cdot \frac{1}{1 + (pCO_2 / pCO_{2,crit})^3} \cdot \frac{1}{1 + g} \cdot \frac{1}{1 + (\varnothing_b / K_{I,b})^3} \cdot \xi_{\mu}(t), \qquad g = \left(\frac{\theta}{\theta_{crit}}\right)^2$$
+
+with the mixing time $\theta$ and the process-noise multiplier $\xi_{\mu}(t)$ (1 without process noise, see *Noise in Simulations*). $\mu_{eff}$ is the growth rate in the cell balances, the death rate, product formation and the glucose and glutamine consumption below.
 
 ### Death Rate
 The specific death rate is:
 
-$$k_{death} = k_{death,max} \cdot \frac{k_{death,\mu}}{\mu + k_{death,\mu}} \cdot s_{scale} \cdot \left(1 + \frac{c_{lac}}{k_{death,lac}} + \frac{c_{ammonia}}{k_{death,ammonia}} + k_{death,stress} \cdot \left(1 - f_{temp} \cdot f_{pH}\right) + \left(\frac{\varepsilon_{max}}{\varepsilon_{crit}}\right)^2 + \left(\frac{\theta}{\theta_{crit}}\right)^2\right) + k_t \cdot x_{lysed}$$
+$$k_{death} = k_{death,max} \cdot \frac{k_{death,\mu}}{\mu_{eff} + k_{death,\mu}} \cdot s_{scale} \cdot \left(1 + \frac{c_{lac}}{k_{death,lac}} + \frac{c_{ammonia}}{k_{death,ammonia}} + k_{death,stress} \cdot \max\left(0,\ 1 - f_{temp} \cdot f_{pH}\right) + \left(\frac{\varepsilon_{max}}{\varepsilon_{crit}}\right)^2 + \left(\frac{\theta}{\theta_{crit}}\right)^2\right) + k_t \cdot x_{lysed}$$
 
 Lactate (acidification, osmolality) and ammonia toxicity raise the death rate, and so do temperature and pH far from the growth optima (stress), so a culture cannot be parked at harsh conditions without losing cells. Shear near the impeller, poor mixing (mixing time $\theta$) and the debris of lysed cells (Richelle et al., 2022; see *Continuous Operation*) add to it.
 
 
 ### Cell Population Dynamics
 
-$$\frac{dx_{total}}{dt} = \mu_{inhibited} \cdot x_{viable} - k_{lysis} \cdot x_{dead}$$
+$$\frac{dx_{total}}{dt} = \mu_{eff} \cdot x_{viable} - k_{lysis} \cdot x_{dead}$$
 
-$$\frac{dx_{viable}}{dt} = (\mu_{inhibited} - k_{death}) \cdot x_{viable}$$
+$$\frac{dx_{viable}}{dt} = (\mu_{eff} - k_{death}) \cdot x_{viable}$$
 
 $$\frac{dx_{dead}}{dt} = k_{death} \cdot x_{viable} - k_{lysis} \cdot x_{dead}$$
 
 ### Metabolite Dynamics
 
 #### Product Formation and Aggregation
-$$q_{P} = x_{viable} \cdot \left(y_{product,ng} + y_{product,viable} \cdot \mu\right) \cdot f_{temp,P} \cdot f_{pH,P} \cdot \frac{c_{glc}}{k_{sat,glc} + c_{glc}} \cdot \frac{c_{gln}}{k_{sat,gln} + c_{gln}} \cdot \frac{k_{inh,lac,P}}{k_{inh,lac,P} + c_{lac}} \cdot \frac{k_{inh,amm,P}}{k_{inh,amm,P} + c_{ammonia}}$$
+$$q_{P} = x_{viable} \cdot \left(y_{product,ng} + y_{product,viable} \cdot \mu_{eff}\right) \cdot f_{temp,P} \cdot f_{pH,P} \cdot \frac{c_{glc}}{k_{sat,glc} + c_{glc}} \cdot \frac{c_{gln}}{k_{sat,gln} + c_{gln}} \cdot f_{O_2} \cdot \frac{1}{1 + (pCO_2 / pCO_{2,crit})^3} \cdot \frac{k_{inh,lac,P}}{k_{inh,lac,P} + c_{lac}} \cdot \frac{k_{inh,amm,P}}{k_{inh,amm,P} + c_{ammonia}} \cdot \xi_P(t)$$
+
+with the process-noise multiplier $\xi_P(t)$ (1 without process noise).
 
 $$\frac{dc_{product}}{dt} = q_{P} - 2 \cdot k_{agg} \cdot c_{product}^2 - k_{glyc} \cdot c_{glc} \cdot c_{product}$$
 
@@ -185,15 +192,17 @@ $$\frac{dc_{glycated}}{dt} = k_{glyc} \cdot c_{glc} \cdot c_{product}$$
 Glucose reacts non-enzymatically with the product, so glucose left in the culture degrades product quality and overfeeding glucose has a cost.
 
 #### Glucose Consumption
-$$\frac{dc_{glc}}{dt} = x_{viable} \cdot \left(-\frac{\mu}{y_{cells,glc}} - m_{glc} \frac{c_{glc}}{k_{sat,glc,m} + c_{glc}}\right) - y_{glc,product} \cdot q_{P}$$
+$$\frac{dc_{glc}}{dt} = x_{viable} \cdot \left(-\frac{\mu_{eff}}{y_{cells,glc}} - m_{glc} \cdot f_{met} \cdot \frac{c_{glc}}{k_{sat,glc,m} + c_{glc}}\right) - y_{glc,product} \cdot q_{P}$$
 
 #### Glutamine Dynamics
-$$q_{gln} = x_{viable} \cdot \left(\frac{\mu}{y_{cells,gln}} + m_{gln} \frac{c_{gln}}{k_{sat,gln} + c_{gln}}\right) + y_{gln,product} \cdot q_{P}$$
+$$q_{gln} = x_{viable} \cdot \left(\frac{\mu_{eff}}{y_{cells,gln}} + m_{gln} \cdot f_{met} \cdot \frac{c_{gln}}{k_{sat,gln} + c_{gln}}\right) + y_{gln,product} \cdot q_{P}$$
 
 $$\frac{dc_{gln}}{dt} = -q_{gln} - k_{deg,gln} \cdot c_{gln}$$
 
 #### Lactate Production
-$$\frac{dc_{lac}}{dt} = -y_{lac}(c_{glc}) \cdot \frac{dc_{glc}}{dt} - q_{lac,uptake} \cdot x_{viable} \cdot \frac{k_{switch}}{k_{switch} + c_{glc}} \cdot \frac{c_{lac}}{k_{sat,lac,up} + c_{lac}}, \qquad y_{lac}(c_{glc}) = y_{lactate} + \left(y_{lactate,max} - y_{lactate}\right) \frac{c_{glc}}{k_{overflow} + c_{glc}}$$
+$$\frac{dc_{lac}}{dt} = -y_{lac} \cdot \frac{dc_{glc}}{dt} - q_{lac,uptake} \cdot x_{viable} \cdot \frac{k_{switch}}{k_{switch} + c_{glc}} \cdot \frac{c_{lac}}{k_{sat,lac,up} + c_{lac}}$$
+
+$$y_{lac} = \min\left(2,\ \left[y_{lactate} + \left(y_{lactate,max} - y_{lactate}\right) \frac{c_{glc}}{k_{overflow} + c_{glc}}\right] \cdot \max\left(0,\ 1 + k_{lac,pH} \cdot (pH - pH_{ref,lac})\right) \cdot \left(1 + k_{lac,hyp} \cdot (1 - f_{O_2})\right) \cdot f_{met}\right), \qquad f_{met} = Q_{10}^{(T - T_{ref})/10}$$
 
 Overflow metabolism: the lactate yield on all glucose taken up (growth, maintenance and product) rises as glucose becomes abundant. Lactate inhibits growth through $k_{sat,lac}$ (realistic values 20-60 mM), production through $k_{inh,lac,P}$ and raises the death rate through $k_{death,lac}$. When glucose runs low (below about $k_{switch}$), cells switch to consuming lactate. A higher pH raises lactate formation: $y_{lac}$ is multiplied by $1 + k_{lac,pH} \cdot (pH - pH_{ref,lac})$ [`k_lactate_ph`, `ph_ref_lactate`]. A lower temperature slows maintenance metabolism and lactate formation: $m_{glc}$, $m_{gln}$ and $y_{lac}$ are multiplied by $Q_{10}^{(T - T_{ref})/10}$ [`q10_metabolism`, `t_ref_metabolism`]. The lactate yield is capped at 2 lactate per glucose (glycolysis stoichiometry).
 
@@ -262,9 +271,9 @@ where $\sigma$ is the passage coefficient of the `RetentionDevice` (`cell_retent
 
 The cell model includes the lysed cells $x_{lysed}$ and the inhibitory biomaterial $\varnothing_b$ of Richelle et al. (2022):
 
-$$\frac{dx_{lysed}}{dt} = k_{lysis}\,x_{dead}, \qquad \frac{d\varnothing_b}{dt} = \frac{x_{viable}}{10^6 \cdot 24}, \qquad \mu \leftarrow \frac{\mu}{1 + (\varnothing_b / K_{I,b})^3}, \qquad k_{death} \leftarrow k_{death} + k_{t}\,x_{lysed}$$
+$$\frac{dx_{lysed}}{dt} = k_{lysis}\,x_{dead}, \qquad \frac{d\varnothing_b}{dt} = \frac{x_{viable}}{10^6 \cdot 24}$$
 
-[`kt_lysed`, `k_i_biomaterial`]. The biomaterial accumulates in fed-batch and is washed out in perfusion. `presets.richelle_2022_celltype()` reproduces the paper's model (Table 1) with all other mechanisms switched off; the tests verify it against the paper's equations.
+The biomaterial inhibits growth through the factor $1 / (1 + (\varnothing_b / K_{I,b})^3)$ in $\mu_{eff}$, and the lysed cells raise the death rate by $k_t \cdot x_{lysed}$ (see *Effective Growth Rate* and *Death Rate*) [`kt_lysed`, `k_i_biomaterial`]. The biomaterial accumulates in fed-batch and is washed out in perfusion. `presets.richelle_2022_celltype()` reproduces the paper's model (Table 1) with all other mechanisms switched off; the tests verify it against the paper's equations.
 
 **Control.** `PerfusionSettings.controller` sets the feed and bleed rates every `control_interval` from what the analytics measure (`control.py`: `ConstantRates`, `ScheduleController`, `CsprController`, `PIBleedController`). For your own control, step a run yourself:
 
